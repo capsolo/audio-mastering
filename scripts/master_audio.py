@@ -3,8 +3,13 @@
 Мастеринг аудио для трансляции на любые устройства.
 
 Использование:
-    python master_audio.py input.wav -o out/ [--lufs -9.5] [--tp -1.0]
-                           [--bitrate 320k] [--ab] [--plot]
+    python master_audio.py input.wav -o out/ [--preset club|monitor]
+                           [--lufs -9.5] [--tp -1.0] [--bitrate 320k]
+                           [--ab] [--plot]
+
+Пресеты:
+    club    — громкий клубный/конкурсный мастер (по умолчанию, -9.5 LUFS)
+    monitor — точный образ в фокусе мониторов, живая динамика (-12 LUFS)
 
 Зависимости: numpy scipy soundfile pedalboard (librosa/matplotlib только
 для --ab/--plot), ffmpeg (системный или через пакет static-ffmpeg).
@@ -15,7 +20,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 
 import numpy as np
 import soundfile as sf
@@ -30,6 +34,31 @@ try:
     static_ffmpeg.add_paths()
 except ImportError:
     pass
+
+# Пресеты: club — клуб/конкурс, monitor — фокус качественных мониторов
+PRESETS = {
+    "club": dict(
+        lufs=-9.5, sub_cut=110, harm_drive=5.0, harm_mix=0.07,
+        sub_comp=(-14.0, 3.0), up_comp=(-16.0, 2.0),
+        eq=[(260.0, -2.2, 1.0), (800.0, 1.2, 0.9), (2800.0, 2.2, 0.9),
+            (7000.0, -1.2, 1.5)],
+        air_hz=11000.0, air_db=2.8,
+        glue=(-15.0, 1.8, 12.0, 150.0),
+        reverb=(0.26, 0.7, 0.85, 0.05),
+        mid_side_gain=None, hi_side_gain=1.3,
+        sat_drive=1.2, pre_limiter_gain=1.0, limiter_release=90.0,
+    ),
+    "monitor": dict(
+        lufs=-12.0, sub_cut=100, harm_drive=4.0, harm_mix=0.05,
+        sub_comp=(-12.0, 2.0), up_comp=None,
+        eq=[(250.0, -1.5, 1.0), (2500.0, 1.2, 0.9), (7000.0, -0.8, 1.5)],
+        air_hz=12000.0, air_db=1.5,
+        glue=(-12.0, 1.5, 20.0, 180.0),
+        reverb=(0.20, 0.75, 0.8, 0.03),
+        mid_side_gain=0.9, hi_side_gain=1.15,
+        sat_drive=1.1, pre_limiter_gain=0.5, limiter_release=100.0,
+    ),
+}
 
 
 # ------------------------------------------------------------- helpers ----
@@ -65,28 +94,12 @@ def loudness(path):
 
 
 # --------------------------------------------------------------- master ----
-def master(x, sr):
+def master(x, sr, preset="club"):
     """Цепочка мастеринга. x: (n, 2) float32. Возвращает (n, 2)."""
+    P = PRESETS[preset]
+
     def filt(sig, sos):
         return signal.sosfiltfilt(sos, sig, axis=0)
-
-    # 1. Моно-саб < 110 Гц
-    sos_sub = signal.butter(4, 110, btype="low", fs=sr, output="sos")
-    low = filt(x, sos_sub)
-    x = low.mean(axis=1, keepdims=True) + (x - low)
-
-    # 2. Психоакустические гармоники баса (низ слышен на малых динамиках)
-    sab = filt(x.mean(axis=1), signal.butter(4, 90, "low", fs=sr, output="sos"))
-    harm = np.tanh(sab * 5.0)
-    harm = filt(harm, signal.butter(4, [90, 400], "band", fs=sr, output="sos"))
-    harm -= harm.mean()
-    harm /= (np.abs(harm).max() + 1e-9)
-    x = x + 0.07 * harm[:, None] * np.abs(x).max()
-
-    # 3. Многополосный контроль низа: саб и верхний бас по отдельности
-    sos_up = signal.butter(4, [110, 250], "band", fs=sr, output="sos")
-    sub_band, up_band = filt(x, sos_sub), filt(x, sos_up)
-    rest = x - sub_band - up_band
 
     def comp_band(b, thr, ratio):
         n_env = int(sr * 0.01)
@@ -97,38 +110,70 @@ def master(x, sr):
         b_, a_ = signal.butter(1, 8, fs=sr)
         return b * signal.filtfilt(b_, a_, gain)[:, None]
 
-    x = comp_band(sub_band, -14.0, 3.0) + comp_band(up_band, -16.0, 2.0) + rest
+    # 1. Моно-саб — стабильный низ на любой системе
+    sos_sub = signal.butter(4, P["sub_cut"], btype="low", fs=sr, output="sos")
+    low = filt(x, sos_sub)
+    x = low.mean(axis=1, keepdims=True) + (x - low)
+
+    # 2. Психоакустические гармоники баса (низ слышен на малых динамиках)
+    sab = filt(x.mean(axis=1), signal.butter(4, 90, "low", fs=sr, output="sos"))
+    harm = np.tanh(sab * P["harm_drive"])
+    harm = filt(harm, signal.butter(4, [90, 400], "band", fs=sr, output="sos"))
+    harm -= harm.mean()
+    harm /= (np.abs(harm).max() + 1e-9)
+    x = x + P["harm_mix"] * harm[:, None] * np.abs(x).max()
+
+    # 3. Многополосный контроль низа
+    sub_band = filt(x, sos_sub)
+    rest = x - sub_band
+    if P["up_comp"]:
+        sos_up = signal.butter(4, [P["sub_cut"], 250], "band", fs=sr, output="sos")
+        up_band = filt(x, sos_up)
+        rest = rest - up_band
+        x = comp_band(up_band, *P["up_comp"])
+    else:
+        x = 0.0
+    x = x + comp_band(sub_band, *P["sub_comp"]) + rest
 
     # 4. Тональный EQ
-    x = Pedalboard([
-        HighpassFilter(cutoff_frequency_hz=24.0),
-        PeakFilter(cutoff_frequency_hz=260.0, gain_db=-2.2, q=1.0),
-        PeakFilter(cutoff_frequency_hz=800.0, gain_db=1.2, q=0.9),
-        PeakFilter(cutoff_frequency_hz=2800.0, gain_db=2.2, q=0.9),
-        PeakFilter(cutoff_frequency_hz=7000.0, gain_db=-1.2, q=1.5),
-        HighShelfFilter(cutoff_frequency_hz=11000.0, gain_db=2.8),
-    ])(x, sr)
+    eq_stages = [HighpassFilter(cutoff_frequency_hz=24.0)]
+    eq_stages += [PeakFilter(cutoff_frequency_hz=hz, gain_db=db, q=q)
+                  for hz, db, q in P["eq"]]
+    eq_stages.append(HighShelfFilter(cutoff_frequency_hz=P["air_hz"],
+                                     gain_db=P["air_db"]))
+    x = Pedalboard(eq_stages)(x, sr)
 
     # 5. Клеящая компрессия
-    x = Pedalboard([Compressor(threshold_db=-15.0, ratio=1.8,
-                               attack_ms=12.0, release_ms=150.0)])(x, sr)
+    thr, ratio, atk, rel = P["glue"]
+    x = Pedalboard([Compressor(threshold_db=thr, ratio=ratio,
+                               attack_ms=atk, release_ms=rel)])(x, sr)
 
     # 6. Реверб-сэнд только в полосе 300–5000 Гц (низ не размывается)
+    room, damp, width, mix = P["reverb"]
     send = filt(x, signal.butter(4, [300, 5000], "band", fs=sr, output="sos"))
-    wet = Pedalboard([Reverb(room_size=0.26, damping=0.7, wet_level=1.0,
-                             dry_level=0.0, width=0.85)])(send, sr)
-    x = x + 0.05 * wet
+    wet = Pedalboard([Reverb(room_size=room, damping=damp, wet_level=1.0,
+                             dry_level=0.0, width=width)])(send, sr)
+    x = x + mix * wet
 
-    # 7. Ширина стерео на верхах (+30% side выше 6 кГц)
+    # 7. Образ: (monitor) укрепление центра в середине + ширина на верхах
+    if P["mid_side_gain"]:
+        sos_mid = signal.butter(4, [200, 4000], "band", fs=sr, output="sos")
+        midband = filt(x, sos_mid)
+        m = (midband[:, 0] + midband[:, 1]) / 2
+        s = (midband[:, 0] - midband[:, 1]) / 2 * P["mid_side_gain"]
+        x = (x - midband) + np.stack([m + s, m - s], axis=1)
+
     sos_hi = signal.butter(4, 6000, "high", fs=sr, output="sos")
     hi = filt(x, sos_hi)
-    mid = (hi[:, 0] + hi[:, 1]) / 2
-    side = (hi[:, 0] - hi[:, 1]) / 2 * 1.3
-    x = (x - hi) + np.stack([mid + side, mid - side], axis=1)
+    m2 = (hi[:, 0] + hi[:, 1]) / 2
+    s2 = (hi[:, 0] - hi[:, 1]) / 2 * P["hi_side_gain"]
+    x = (x - hi) + np.stack([m2 + s2, m2 - s2], axis=1)
 
     # 8. Мягкая сатурация + лимитер
-    x = np.tanh(x * 1.2) / np.tanh(1.2)
-    x = Pedalboard([Limiter(threshold_db=-1.2, release_ms=90.0)])(x, sr)
+    x = np.tanh(x * P["sat_drive"]) / np.tanh(P["sat_drive"])
+    x *= P["pre_limiter_gain"]
+    x = Pedalboard([Limiter(threshold_db=-1.2,
+                            release_ms=P["limiter_release"])])(x, sr)
     if np.abs(x).max() > 0.98:
         x *= 0.98 / np.abs(x).max()
     return x
@@ -208,26 +253,30 @@ def main():
     p = argparse.ArgumentParser(description="Мастеринг для любых устройств")
     p.add_argument("input")
     p.add_argument("-o", "--outdir", default=".")
-    p.add_argument("--lufs", type=float, default=-9.5)
+    p.add_argument("--preset", choices=sorted(PRESETS), default="club",
+                   help="club — клуб/конкурс (по умолчанию), monitor — фокус мониторов")
+    p.add_argument("--lufs", type=float, default=None,
+                   help="цель громкости (по умолчанию из пресета)")
     p.add_argument("--tp", type=float, default=-1.0)
     p.add_argument("--bitrate", default="320k")
     p.add_argument("--ab", action="store_true", help="A/B-файл до/после")
     p.add_argument("--plot", action="store_true", help="PNG со спектрами")
     args = p.parse_args()
 
+    lufs = args.lufs if args.lufs is not None else PRESETS[args.preset]["lufs"]
     stem = os.path.splitext(os.path.basename(args.input))[0]
     os.makedirs(args.outdir, exist_ok=True)
     wav_out = os.path.join(args.outdir, f"{stem}_mastered.wav")
     mp3_out = os.path.join(args.outdir, f"{stem}_mastered.mp3")
 
     sr = probe_sr(args.input)
-    print(f"Вход: {args.input} @ {sr} Гц")
+    print(f"Вход: {args.input} @ {sr} Гц | пресет: {args.preset} | цель: {lufs} LUFS")
     x = load_stereo(args.input, sr)
-    x = master(x, sr)
+    x = master(x, sr, preset=args.preset)
     sf.write(wav_out, x, sr, subtype="PCM_24")
     print(f"WAV: {wav_out}")
 
-    normalize_loudness(wav_out, mp3_out, args.lufs, args.tp, args.bitrate)
+    normalize_loudness(wav_out, mp3_out, lufs, args.tp, args.bitrate)
     print(f"MP3: {mp3_out}")
 
     for label, path in [("Оригинал", args.input), ("Мастеринг", mp3_out)]:
@@ -236,7 +285,7 @@ def main():
 
     m = np.stack([x[:, 0], x[:, 1]])
     for name, sos in [
-        ("саб <110", signal.butter(4, 110, "low", fs=sr, output="sos")),
+        ("саб", signal.butter(4, PRESETS[args.preset]["sub_cut"], "low", fs=sr, output="sos")),
         ("середина", signal.butter(4, [110, 6000], "band", fs=sr, output="sos")),
         ("верх >6к", signal.butter(4, 6000, "high", fs=sr, output="sos")),
     ]:

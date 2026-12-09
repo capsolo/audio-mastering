@@ -112,10 +112,15 @@ python scripts/master_audio.py capsolo-polirol.wav -o release/
 
 ```bash
 python scripts/master_audio.py track.wav -o out/ \
-    --lufs -14 \      # цель громкости: -9.5 клуб/конкурс, -14 стриминги
-    --tp -1.0 \       # потолок True Peak
-    --bitrate 320k    # битрейт MP3
+    --preset monitor \  # club (по умолчанию) или monitor (фокус мониторов)
+    --lufs -14 \        # цель громкости: -9.5 клуб/конкурс, -14 стриминги
+    --tp -1.0 \         # потолок True Peak
+    --bitrate 320k      # битрейт MP3
 ```
+
+**Пресеты:** `club` — громкий клубный/конкурсный мастер (−9.5 LUFS);
+`monitor` — стабильный фантомный центр, бережная компрессия, −12 LUFS
+для прослушивания в фокусе качественных мониторов.
 
 ## Почему это работает на любых устройствах
 
