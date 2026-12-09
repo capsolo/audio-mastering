@@ -1,9 +1,24 @@
 # 🎛️ Audio Mastering Skill
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![FFmpeg](https://img.shields.io/badge/ffmpeg-required-orange.svg)](https://ffmpeg.org/)
+
 Мастеринг музыки с фокусом на **трансляцию** — трек одинаково убедительно звучит
 и на hi-fi / клубной системе, и на динамике телефона. Оформлено как переносимый
 скилл (SKILL.md + скрипты), который можно подключить к **любой нейронке** или
 использовать как обычный CLI-инструмент.
+
+## Установка из GitHub
+
+```bash
+git clone https://github.com/capsolo/audio-mastering.git
+cd audio-mastering
+pip install numpy scipy soundfile librosa pedalboard matplotlib static-ffmpeg
+```
+
+Или скачайте [ZIP-архив](https://github.com/capsolo/audio-mastering/archive/refs/heads/main.zip)
+и распакуйте — установка через git не обязательна.
 
 ## Возможности
 
