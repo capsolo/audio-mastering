@@ -20,6 +20,10 @@ pip install numpy scipy soundfile librosa pedalboard matplotlib static-ffmpeg
 Или скачайте [ZIP-архив](https://github.com/capsolo/audio-mastering/archive/refs/heads/main.zip)
 и распакуйте — установка через git не обязательна.
 
+Готовый скилл одним файлом: **[audio-mastering.skill](https://github.com/capsolo/audio-mastering/releases/latest/download/audio-mastering.skill)**
+на странице [Releases](https://github.com/capsolo/audio-mastering/releases) — загрузите
+его в агента, поддерживающего формат `.skill`, и мастеринг будет доступен из коробки.
+
 ## Возможности
 
 - **Анализ трека**: темп, тональность, энергия по полосам, динамика (crest),
