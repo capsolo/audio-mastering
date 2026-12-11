@@ -25,7 +25,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 from pedalboard import (
-    Pedalboard, HighpassFilter, PeakFilter,
+    Pedalboard, HighpassFilter, PeakFilter, LowShelfFilter,
     HighShelfFilter, Compressor, Reverb, Limiter,
 )
 
@@ -35,11 +35,12 @@ try:
 except ImportError:
     pass
 
-# Пресеты: club — клуб/конкурс, monitor — фокус качественных мониторов
+# Пресеты: club — клуб/конкурс, monitor — фокус мониторов, bass — глубокий бас
 PRESETS = {
     "club": dict(
         lufs=-9.5, sub_cut=110, harm_drive=5.0, harm_mix=0.07,
         sub_comp=(-14.0, 3.0), up_comp=(-16.0, 2.0),
+        low_shelf=None,
         eq=[(260.0, -2.2, 1.0), (800.0, 1.2, 0.9), (2800.0, 2.2, 0.9),
             (7000.0, -1.2, 1.5)],
         air_hz=11000.0, air_db=2.8,
@@ -51,12 +52,25 @@ PRESETS = {
     "monitor": dict(
         lufs=-12.0, sub_cut=100, harm_drive=4.0, harm_mix=0.05,
         sub_comp=(-12.0, 2.0), up_comp=None,
+        low_shelf=None,
         eq=[(250.0, -1.5, 1.0), (2500.0, 1.2, 0.9), (7000.0, -0.8, 1.5)],
         air_hz=12000.0, air_db=1.5,
         glue=(-12.0, 1.5, 20.0, 180.0),
         reverb=(0.20, 0.75, 0.8, 0.03),
         mid_side_gain=0.9, hi_side_gain=1.15,
         sat_drive=1.1, pre_limiter_gain=0.5, limiter_release=100.0,
+    ),
+    "bass": dict(
+        lufs=-9.5, sub_cut=110, harm_drive=5.0, harm_mix=0.09,
+        sub_comp=(-14.0, 3.0), up_comp=(-16.0, 2.0),
+        low_shelf=(65.0, 2.0),
+        eq=[(260.0, -2.2, 1.0), (800.0, 1.2, 0.9), (2800.0, 2.2, 0.9),
+            (7000.0, -1.2, 1.5)],
+        air_hz=11000.0, air_db=2.8,
+        glue=(-15.0, 1.8, 12.0, 150.0),
+        reverb=(0.26, 0.7, 0.85, 0.05),
+        mid_side_gain=None, hi_side_gain=1.3,
+        sat_drive=1.2, pre_limiter_gain=1.0, limiter_release=90.0,
     ),
 }
 
@@ -137,6 +151,9 @@ def master(x, sr, preset="club"):
 
     # 4. Тональный EQ
     eq_stages = [HighpassFilter(cutoff_frequency_hz=24.0)]
+    if P["low_shelf"]:
+        eq_stages.append(LowShelfFilter(cutoff_frequency_hz=P["low_shelf"][0],
+                                        gain_db=P["low_shelf"][1]))
     eq_stages += [PeakFilter(cutoff_frequency_hz=hz, gain_db=db, q=q)
                   for hz, db, q in P["eq"]]
     eq_stages.append(HighShelfFilter(cutoff_frequency_hz=P["air_hz"],
