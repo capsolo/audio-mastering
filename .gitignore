@@ -19,6 +19,9 @@ AB_*.mp3
 *.ogg
 *.aiff
 
+# Демо-отрывки оставляем в репозитории
+!examples/*.mp3
+
 # ОС
 .DS_Store
 Thumbs.db
