@@ -47,6 +47,7 @@ PRESETS = {
         glue=(-15.0, 1.8, 12.0, 150.0),
         reverb=(0.26, 0.7, 0.85, 0.05),
         mid_side_gain=None, hi_side_gain=1.3,
+        exciter=False, wide_side_gain=None,
         sat_drive=1.2, pre_limiter_gain=1.0, limiter_release=90.0,
     ),
     "monitor": dict(
@@ -58,6 +59,7 @@ PRESETS = {
         glue=(-12.0, 1.5, 20.0, 180.0),
         reverb=(0.20, 0.75, 0.8, 0.03),
         mid_side_gain=0.9, hi_side_gain=1.15,
+        exciter=False, wide_side_gain=None,
         sat_drive=1.1, pre_limiter_gain=0.5, limiter_release=100.0,
     ),
     "bass": dict(
@@ -70,7 +72,20 @@ PRESETS = {
         glue=(-15.0, 1.8, 12.0, 150.0),
         reverb=(0.26, 0.7, 0.85, 0.05),
         mid_side_gain=None, hi_side_gain=1.3,
+        exciter=False, wide_side_gain=None,
         sat_drive=1.2, pre_limiter_gain=1.0, limiter_release=90.0,
+    ),
+    "air": dict(
+        lufs=-10.5, sub_cut=110, harm_drive=5.0, harm_mix=0.07,
+        sub_comp=(-14.0, 3.0), up_comp=(-16.0, 2.0),
+        low_shelf=None,
+        eq=[(260.0, -2.0, 1.0), (3000.0, 1.5, 0.9), (7000.0, -1.0, 1.5)],
+        air_hz=12000.0, air_db=3.0,
+        glue=(-15.0, 1.8, 12.0, 150.0),
+        reverb=(0.22, 0.72, 0.85, 0.04),
+        mid_side_gain=None, hi_side_gain=1.5,
+        exciter=True, wide_side_gain=1.25,
+        sat_drive=1.2, pre_limiter_gain=0.5, limiter_release=90.0,
     ),
 }
 
@@ -160,6 +175,28 @@ def master(x, sr, preset="club"):
                                      gain_db=P["air_db"]))
     x = Pedalboard(eq_stages)(x, sr)
 
+    # 4b. Эксайтер высоких и широкая стереобаза (пресет air)
+    hi_done = False
+    if P["exciter"]:
+        exc_src = filt(x, signal.butter(4, [5000, 10000], "band", fs=sr, output="sos"))
+        exc = np.tanh(exc_src * 3.0)
+        exc = filt(exc, signal.butter(4, [10000, 18000], "band", fs=sr, output="sos"))
+        exc /= (np.abs(exc).max() + 1e-9)
+        x = x + 0.05 * exc * np.abs(x).max()
+    if P["wide_side_gain"]:
+        sos_wide = signal.butter(4, 250, "high", fs=sr, output="sos")
+        wide = filt(x, sos_wide)
+        mw = (wide[:, 0] + wide[:, 1]) / 2
+        sw = (wide[:, 0] - wide[:, 1]) / 2 * P["wide_side_gain"]
+        x = (x - wide) + np.stack([mw + sw, mw - sw], axis=1)
+    if P["exciter"]:
+        sos_hi0 = signal.butter(4, 6000, "high", fs=sr, output="sos")
+        hi0 = filt(x, sos_hi0)
+        m0 = (hi0[:, 0] + hi0[:, 1]) / 2
+        s0 = (hi0[:, 0] - hi0[:, 1]) / 2 * P["hi_side_gain"]
+        x = (x - hi0) + np.stack([m0 + s0, m0 - s0], axis=1)
+        hi_done = True
+
     # 5. Клеящая компрессия
     thr, ratio, atk, rel = P["glue"]
     x = Pedalboard([Compressor(threshold_db=thr, ratio=ratio,
@@ -181,10 +218,11 @@ def master(x, sr, preset="club"):
         x = (x - midband) + np.stack([m + s, m - s], axis=1)
 
     sos_hi = signal.butter(4, 6000, "high", fs=sr, output="sos")
-    hi = filt(x, sos_hi)
-    m2 = (hi[:, 0] + hi[:, 1]) / 2
-    s2 = (hi[:, 0] - hi[:, 1]) / 2 * P["hi_side_gain"]
-    x = (x - hi) + np.stack([m2 + s2, m2 - s2], axis=1)
+    if not hi_done:
+        hi = filt(x, sos_hi)
+        m2 = (hi[:, 0] + hi[:, 1]) / 2
+        s2 = (hi[:, 0] - hi[:, 1]) / 2 * P["hi_side_gain"]
+        x = (x - hi) + np.stack([m2 + s2, m2 - s2], axis=1)
 
     # 8. Мягкая сатурация + лимитер
     x = np.tanh(x * P["sat_drive"]) / np.tanh(P["sat_drive"])
